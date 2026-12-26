@@ -1,0 +1,3 @@
+Pixeloid Sans by GGBotNet: SIL Open Font License 1.1 (https://openfontlicense.org)
+CozetteVector by Ines (slavfox): MIT (https://github.com/the-moonwitch/Cozette)
+Jacquard 12 by Sarah Cadigan-Fried, Cyrillic added for angelOS: SIL Open Font License 1.1

@@ -1,0 +1,498 @@
+# Noctalia v5.8 — AngelOS purple pixel-art shell for MangoWM
+# Monitor: HDMI-A-1, 1920x1080@100Hz
+# Dynamic dark palette extracted from the active wallpaper (m3-content).
+
+# ── Shell ─────────────────────────────────────────────────────────────────────
+
+[shell]
+font_family                = "JetBrains Mono"
+time_format                = "{:%H:%M}"
+date_format                = "%A, %x"
+offline_mode               = false
+telemetry_enabled          = false
+polkit_agent               = true
+setup_wizard_enabled       = false
+readline_shortcuts         = false
+settings_show_advanced     = false
+settings_expand_all_groups = false
+show_location              = false
+clipboard_enabled          = true
+circular_avatar            = true
+
+[shell.screenshot]
+skip_annotate_on_copy_save = false
+delete_clears_clipboard    = true
+
+[shell.animation]
+enabled = true
+speed   = 1.0
+
+[shell.shadow]
+direction = "down"
+alpha     = 0.45
+
+# Dark glass panels, floating and centered like the reference shell.
+[shell.panel]
+transparency_mode        = "glass"
+borders                  = true
+border_color             = "outline_variant"
+border_width             = 1.0
+shadow                   = false
+floating_layer           = "overlay"
+floating_offset          = 8
+launcher_placement       = "floating"
+launcher_position        = "center"
+clipboard_placement      = "floating"
+clipboard_position       = "center"
+control_center_placement = "floating"
+control_center_position  = "center"
+wallpaper_placement      = "floating"
+wallpaper_position       = "center"
+session_placement        = "floating"
+session_position         = "center"
+polkit_placement         = "floating"
+polkit_position          = "center"
+open_near_click_control_center = false
+open_near_click_launcher       = false
+open_near_click_clipboard      = false
+open_near_click_wallpaper      = false
+open_near_click_session        = false
+
+# ── Wallpaper ─────────────────────────────────────────────────────────────────
+
+[wallpaper]
+enabled               = true
+fill_mode             = "crop"
+fill_color            = "surface"
+directory             = "/home/love/Pictures/wallpapers"
+transition            = ["fade", "zoom", "wipe", "pixel"]
+transition_duration   = 900
+edge_smoothness       = 0.35
+transition_on_startup = false
+sync_transitions      = true
+
+[wallpaper.default]
+path = "/home/love/Pictures/AngelOS/05-2002/okno-day-21x9.png"
+
+[wallpaper.automation]
+enabled          = false
+interval_seconds = 1800
+order            = "random"
+recursive        = true
+
+# ── Theme ─────────────────────────────────────────────────────────────────────
+
+[theme]
+mode             = "dark"
+shell_mode       = "follow"
+source           = "wallpaper"
+wallpaper_scheme = "m3-content"
+pure_black_dark  = false
+terminal_colors  = "palette"
+sync_color_scheme = true
+
+[theme.templates]
+enable_builtin_templates   = true
+builtin_ids                = ["mango", "cava", "foot", "kitty", "alacritty", "gtk3", "gtk4", "qt", "btop"]
+enable_community_templates = false
+community_ids              = []
+
+# ── Notifications & OSD (dark glass) ──────────────────────────────────────────
+
+[notification]
+colorize_icons          = false
+enable_daemon           = true
+show_app_name           = true
+show_actions            = true
+keep_dismissed_in_history = true
+group_by_app            = true
+layer                   = "overlay"
+scale                   = 0.95
+background_opacity      = 0.88
+border                  = true
+border_color            = "outline_variant"
+border_width            = 1
+follow_focused_output   = true
+offset_x                = 14
+offset_y                = 48
+
+[osd]
+position              = "top_right"
+position_vertical     = "top_center"
+orientation           = "horizontal"
+hide_delay_ms         = 1400
+scale                 = 0.95
+background_opacity    = 0.88
+border                = true
+border_color          = "outline_variant"
+border_width          = 1
+follow_focused_output = true
+offset_x              = 14
+offset_y              = 48
+
+# ── System monitor, calendar, weather ─────────────────────────────────────────
+
+[system.monitor]
+enabled                    = true
+cpu_poll_seconds           = 2.0
+cpu_freq_activity_threshold = 2.5
+cpu_freq_critical_threshold = 4.5
+gpu_poll_seconds           = 5.0
+memory_poll_seconds        = 2.0
+network_poll_seconds       = 2.0
+disk_poll_seconds          = 10.0
+
+[calendar]
+enabled           = false
+refresh_minutes   = 15
+event_date_format = "%A %e %B"
+event_time_format = "%H:%M"
+
+[weather]
+enabled         = true
+refresh_minutes = 30
+unit            = "celsius"
+effects         = true
+
+[location]
+auto_locate = true
+address     = ""
+
+# ── Control center ────────────────────────────────────────────────────────────
+
+[control_center]
+show_avatar_border = true
+
+[control_center.calendar]
+show_events_card  = true
+show_week_numbers = false
+
+[control_center.media]
+show_visualizer = true
+
+[[control_center.shortcuts]]
+type = "wifi"
+[[control_center.shortcuts]]
+type = "bluetooth"
+[[control_center.shortcuts]]
+type = "nightlight"
+[[control_center.shortcuts]]
+type = "wallpaper"
+[[control_center.shortcuts]]
+type = "session"
+
+# ── Bar: full-width top dark glass strip ──────────────────────────────────────
+
+[bar]
+order = ["main"]
+
+[bar.main]
+enabled            = true
+position           = "top"
+layer              = "top"
+thickness          = 36
+background_opacity = 0.62
+compositor_blur    = true
+border_width       = 0.0
+shadow             = false
+contact_shadow     = false
+panel_overlap      = 1
+radius             = 0.0
+concave_edge_corners = false
+margin_ends        = 0
+margin_edge        = 0
+margin_opposite_edge = 0
+padding            = 16
+widget_spacing     = 8
+scale              = 1.0
+font_scale         = 1.0
+font_weight        = 500
+font_family        = "JetBrains Mono"
+auto_hide          = false
+reserve_space      = true
+capsule            = false
+hover_highlight    = true
+show_tooltip       = true
+start              = ["launcher", "workspaces", "cpu", "ram", "vis"]
+center             = ["media"]
+end                = ["weather", "tray", "notifications", "network", "volume", "brightness", "battery", "control-center", "clock"]
+
+[bar.main.dead_zone.actions]
+left        = "panel-toggle launcher"
+right       = "panel-toggle control-center"
+middle      = "none"
+scroll_up   = "none"
+scroll_down = "none"
+
+# ── Bar widgets ───────────────────────────────────────────────────────────────
+
+[widget.launcher]
+glyph = "search"
+
+[widget.workspaces]
+style                     = "regular"
+show_labels               = true
+labels_only_when_occupied = false
+hide_when_empty           = false
+pill_scale                = 0.9
+active_pill_size          = 2.2
+inactive_pill_size        = 1.0
+focused_color             = "primary"
+occupied_color            = "secondary"
+empty_color               = "surface_container"
+urgent_color              = "error"
+change_color_on_hover     = true
+
+[widget.cpu]
+type            = "sysmon"
+stat            = "cpu_usage"
+visualization   = "gauge"
+show_value      = true
+show_glyph      = true
+label_show_units = true
+label_min_width = 34
+
+[widget.ram]
+type            = "sysmon"
+stat            = "ram_used"
+visualization   = "gauge"
+show_value      = true
+show_glyph      = true
+label_show_units = true
+label_min_width = 62
+
+[widget.vis]
+type           = "audio_visualizer"
+width          = 64
+bands          = 18
+mirrored       = true
+centered       = true
+show_when_idle = true
+color_1        = "primary"
+color_2        = "tertiary"
+
+[widget.media]
+artist_first       = true
+art_size           = 20
+min_length         = 120
+max_length         = 240
+hide_when_no_media = true
+hide_when_idle     = false
+title_scroll       = "on_hover"
+
+[widget.weather]
+max_length       = 72
+show_condition   = false
+show_temperature = true
+peek             = true
+peek_delay_ms    = 100
+
+[widget.tray]
+drawer          = true
+glyph_position  = "before"
+detached_panel  = true
+
+[widget.notifications]
+hide_when_no_unread = true
+
+[widget.network]
+show_label = false
+peek       = false
+
+[widget.volume]
+show_glyph = true
+show_label = true
+
+[widget.brightness]
+show_glyph = true
+show_label = true
+
+[widget.battery]
+display_mode = "graphic"
+show_label   = true
+
+[widget.clock]
+format         = "{:%H:%M}"
+tooltip_format = "{:%A, %B %d, %Y}"
+
+# ── Dock: small centered floating pill at the bottom ──────────────────────────
+
+[dock]
+colorize_icons      = false
+enabled             = true
+position            = "bottom"
+active_monitor_only = false
+icon_size           = 34
+icon_shadow         = false
+main_axis_padding   = 10
+cross_axis_padding  = 6
+item_spacing        = 5
+background_opacity  = 0.62
+compositor_blur     = true
+border              = "outline_variant"
+border_width        = 1.0
+shadow              = false
+radius              = 17
+radius_top_left     = 17
+radius_top_right    = 17
+radius_bottom_left  = 17
+radius_bottom_right = 17
+concave_edge_corners = false
+margin_ends         = 0
+margin_edge         = 8
+show_running        = true
+auto_hide           = false
+smart_auto_hide     = false
+reserve_space       = true
+layer               = "top"
+active_scale        = 1.0
+inactive_scale      = 0.88
+magnification       = true
+magnification_scale = 1.25
+active_opacity      = 1.0
+inactive_opacity    = 0.88
+icon_saturation     = 1.0
+show_dots           = false
+show_instance_count = false
+launcher_position   = "none"
+pinned              = ["foot", "kitty", "io.github.snowy-fluffy.freshgram", "soundcloud-desktop"]
+
+# ── Desktop widgets (built-in) ────────────────────────────────────────────────
+
+[desktop_widgets]
+enabled        = true
+schema_version = 2
+widget_order   = ["clock_main", "calendar_main", "sysmon_cpu", "sysmon_ram", "media_main", "audio_main"]
+
+[desktop_widgets.grid]
+visible        = false
+cell_size      = 16
+major_interval = 4
+
+[desktop_widgets.widget.clock_main]
+type       = "clock"
+output     = "HDMI-A-1"
+cx         = 960.0
+cy         = 170.0
+box_width  = 0.0
+box_height = 0.0
+rotation   = 0.0
+
+[desktop_widgets.widget.clock_main.settings]
+clock_style        = "digital"
+format             = "{:%H:%M}"
+center_text        = true
+background         = true
+background_color   = "surface_container"
+background_opacity = 0.55
+background_radius  = 18.0
+background_padding = 16.0
+color              = "on_surface"
+shadow             = false
+
+[desktop_widgets.widget.calendar_main]
+type       = "calendar"
+output     = "HDMI-A-1"
+cx         = 320.0
+cy         = 800.0
+box_width  = 0.0
+box_height = 0.0
+rotation   = 0.0
+
+[desktop_widgets.widget.calendar_main.settings]
+show_events          = false
+show_week_numbers    = false
+show_events_location = false
+background           = true
+background_color     = "surface_container"
+background_opacity   = 0.55
+background_radius    = 16.0
+background_padding   = 12.0
+
+[desktop_widgets.widget.sysmon_cpu]
+type       = "sysmon"
+output     = "HDMI-A-1"
+cx         = 1570.0
+cy         = 360.0
+box_width  = 340.0
+box_height = 150.0
+rotation   = 0.0
+
+[desktop_widgets.widget.sysmon_cpu.settings]
+display            = "graph"
+stat               = "cpu_usage"
+stat2              = "cpu_temp"
+color              = "primary"
+color2             = "tertiary"
+show_label         = true
+background         = true
+background_color   = "surface_container"
+background_opacity = 0.55
+background_radius  = 16.0
+background_padding = 12.0
+shadow             = false
+
+[desktop_widgets.widget.sysmon_ram]
+type       = "sysmon"
+output     = "HDMI-A-1"
+cx         = 1570.0
+cy         = 535.0
+box_width  = 280.0
+box_height = 96.0
+rotation   = 0.0
+
+[desktop_widgets.widget.sysmon_ram.settings]
+display            = "gauge"
+gauge_layout       = "horizontal"
+stat               = "ram_pct"
+color              = "secondary"
+highlight_color    = "error"
+show_label         = true
+background         = true
+background_color   = "surface_container"
+background_opacity = 0.55
+background_radius  = 16.0
+background_padding = 12.0
+shadow             = false
+
+[desktop_widgets.widget.media_main]
+type       = "media_player"
+output     = "HDMI-A-1"
+cx         = 1480.0
+cy         = 830.0
+box_width  = 460.0
+box_height = 150.0
+rotation   = 0.0
+
+[desktop_widgets.widget.media_main.settings]
+layout               = "horizontal"
+album_art_background = true
+album_art_blur       = 24
+audio_visualizer     = true
+hide_when_no_media   = true
+color                = "on_surface"
+background           = true
+background_color     = "surface_container"
+background_opacity   = 0.55
+background_radius    = 16.0
+background_padding   = 12.0
+shadow               = false
+
+[desktop_widgets.widget.audio_main]
+type       = "audio_visualizer"
+output     = "HDMI-A-1"
+cx         = 960.0
+cy         = 925.0
+box_width  = 380.0
+box_height = 72.0
+rotation   = 0.0
+
+[desktop_widgets.widget.audio_main.settings]
+bands          = 48
+mirrored       = true
+centered       = false
+show_wave      = false
+show_when_idle = true
+color_1        = "primary"
+color_2        = "tertiary"
+background     = false

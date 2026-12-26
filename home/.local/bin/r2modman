@@ -1,0 +1,11 @@
+#!/bin/sh
+# r2modman wrapper: works on Arch with or without libfuse2.
+APPIMAGE="$HOME/Applications/r2modman.AppImage"
+
+if ldconfig -p 2>/dev/null | grep -q 'libfuse\.so\.2'; then
+    exec "$APPIMAGE" --no-sandbox "$@"
+fi
+
+# No FUSE 2: extract to /tmp and run without mounting.
+export APPIMAGE_EXTRACT_AND_RUN=1
+exec "$APPIMAGE" --no-sandbox "$@"

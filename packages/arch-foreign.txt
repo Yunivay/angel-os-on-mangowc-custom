@@ -1,0 +1,12 @@
+cbonsai
+cbonsai-debug
+fetch-git
+fetch-git-debug
+freshgram-bin
+legcord
+nightcap-bin
+rustcord-bin
+soundcloud-bin
+vscodium-bin
+zed-bin
+zed-bin-debug

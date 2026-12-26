@@ -1,0 +1,68 @@
+diff --git a/include/mango/config/parse.h b/include/mango/config/parse.h
+index 36bed7a..601451f 100644
+--- a/include/mango/config/parse.h
++++ b/include/mango/config/parse.h
+@@ -562,6 +562,7 @@ typedef struct {
+ 	uint32_t title_message_bar_height;
+ 	uint32_t title_message_bar_gap;
+ 	int32_t always_show_group_bar;
++	int32_t floating_group_bar;
+ 	int32_t group_bar_close_button_enable;
+ 	uint32_t group_bar_button_size;
+ 	uint32_t group_bar_button_margin;
+diff --git a/src/config/option_defs.c b/src/config/option_defs.c
+index 2a04202..c418d6c 100644
+--- a/src/config/option_defs.c
++++ b/src/config/option_defs.c
+@@ -1078,6 +1078,8 @@ bool parse_option(Config *config, char *key, char *value, int line_number) {
+ 		config->title_message_bar_gap = atoi(value);
+ 	} else if (strcmp(key, "always_show_group_bar") == 0) {
+ 		config->always_show_group_bar = atoi(value);
++	} else if (strcmp(key, "floating_group_bar") == 0) {
++		config->floating_group_bar = atoi(value);
+ 	} else if (strcmp(key, "group_bar_close_button_enable") == 0) {
+ 		config->group_bar_close_button_enable = atoi(value);
+ 	} else if (strcmp(key, "group_bar_button_size") == 0) {
+@@ -2652,6 +2654,7 @@ void set_value_default() {
+ 	config.title_message_bar_height = 52;
+ 	config.title_message_bar_gap = 20;
+ 	config.always_show_group_bar = 0;
++	config.floating_group_bar = 0;
+ 	config.group_bar_close_button_enable = 0;
+ 	config.group_bar_button_size = 16;
+ 	config.group_bar_button_margin = 4;
+@@ -3115,6 +3118,8 @@ void override_config(void) {
+ 		CLAMP_INT(config.title_message_bar_gap, 0, 500);
+ 	config.always_show_group_bar =
+ 		CLAMP_INT(config.always_show_group_bar, 0, 1);
++	config.floating_group_bar =
++		CLAMP_INT(config.floating_group_bar, 0, 1);
+ 	config.group_bar_close_button_enable =
+ 		CLAMP_INT(config.group_bar_close_button_enable, 0, 1);
+ 	config.group_bar_button_size =
+diff --git a/src/layout/arrange.c b/src/layout/arrange.c
+index 1aca660..8ef93ef 100644
+--- a/src/layout/arrange.c
++++ b/src/layout/arrange.c
+@@ -1154,7 +1154,7 @@ void pre_calculate_before_arrange(Monitor *m, bool want_animation,
+ 	wl_list_for_each(c, &server.clients, link) {
+ 		if (wsov_hidden_from_arrange(m, c))
+ 			continue;
+-		if (c->group_bar && c->group_bar->scene->node.enabled) {
++		if (c->group_bar) {
+ 			client_check_tab_node_visible(c);
+ 		}
+ 
+diff --git a/src/manage/client.c b/src/manage/client.c
+index f97e435..5ac3156 100644
+--- a/src/manage/client.c
++++ b/src/manage/client.c
+@@ -4519,6 +4519,8 @@ bool client_wants_group_bar(Client *c) {
+ 		return false;
+ 	if (client_is_group_member(c))
+ 		return true;
++	if (c->isfloating && config.floating_group_bar)
++		return true;
+ 	return config.always_show_group_bar;
+ }
+ 

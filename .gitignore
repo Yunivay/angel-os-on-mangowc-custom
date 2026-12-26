@@ -1,0 +1,19 @@
+# Python
+__pycache__/
+*.pyc
+
+# Backups / logs / editor leftovers
+*.bak
+*.bak.*
+*.orig
+*.rej
+*.log
+
+# Secrets
+*.key
+*.pem
+.env
+
+# OS junk
+.DS_Store
+Thumbs.db

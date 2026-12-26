@@ -1,0 +1,161 @@
+# Void Linux packages for Angel OS on MangoWC Custom (x86_64, glibc)
+# Install: grep -vE '^\s*(#|$)' packages/void.txt | sudo xargs xbps-install -Sy
+#
+# Not in official Void repos (install separately):
+#   - Noctalia 5.8.0: релизный архив на GitHub — это ИСХОДНИКИ (noctalia-v5.8.0.tar.gz),
+#       готового бинарника нет. Собирать по BUILDING.md:
+#       https://github.com/noctalia-dev/noctalia/releases/tag/v5.8.0
+#   - capitaine-cursors (для SDDM): в Void нет; без него SDDM использует обычный курсор.
+#   - VSCodium / Zed — flatpak или tar-архивы.
+#   - nvibrant (опционально, NVIDIA): python3 -m pip install --user nvibrant
+
+# ── Base system ──────────────────────────────────────────────────────────────
+base-system
+dracut
+linux6.18
+linux-firmware
+linux-firmware-amd
+sudo
+git
+curl
+flatpak
+unzip
+less
+
+# ── Session, seat and services (runit) ───────────────────────────────────────
+dbus
+elogind
+seatd
+polkit
+NetworkManager
+sddm
+bluez
+zramen
+
+# ── Graphics / audio ─────────────────────────────────────────────────────────
+mesa
+mesa-vulkan-radeon
+mesa-vaapi
+pipewire
+wireplumber
+alsa-pipewire
+libspa-bluetooth
+gstreamer1
+gst-plugins-base1
+gst-plugins-good1
+gst-libav
+
+# ── Wayland desktop stack ────────────────────────────────────────────────────
+wlroots0.20
+scenefx
+mangowc
+quickshell
+qt6-declarative
+qt6-svg
+qt6-wayland
+qt6-multimedia
+qt6-webengine
+qt6-imageformats
+qt6-tools
+qt6ct
+Waybar
+mpvpaper
+xdg-desktop-portal
+xdg-desktop-portal-gtk
+xdg-desktop-portal-wlr
+xwayland-satellite
+xorg-server-xwayland
+polkit-gnome
+swaybg
+swayidle
+swaylock
+wl-clipboard
+cliphist
+wtype
+wlr-randr
+wlsunset
+grim
+slurp
+satty
+playerctl
+brightnessctl
+fuzzel
+libnotify
+xdg-utils
+xdg-user-dirs
+desktop-file-utils
+
+# ── Terminals and CLI tools ──────────────────────────────────────────────────
+fish-shell
+foot
+foot-terminfo
+kitty
+kitty-terminfo
+alacritty
+alacritty-terminfo
+neovim
+btop
+fastfetch
+pfetch
+cava
+rmpc
+tmux
+dunst
+mpv
+zathura
+zathura-pdf-mupdf
+MangoHud
+gamemode
+starship
+eza
+bat
+fzf
+tealdeer
+zoxide
+jq
+socat
+bubblewrap
+hunspell
+python3
+python3-Pillow
+python3-numpy
+python3-evdev
+python3-gobject
+python3-cairo
+python3-pip
+
+# ── Fonts / GTK ──────────────────────────────────────────────────────────────
+fontconfig
+noto-fonts-ttf
+nerd-fonts-ttf
+nerd-fonts-symbols-ttf
+gtk+3
+gtk4
+breeze-gtk
+breeze-icons
+adwaita-icon-theme
+hicolor-icon-theme
+
+# ── Build dependencies for MangoWC (mango-floatbar) ──────────────────────────
+gcc
+meson
+ninja
+pkgconf
+wayland-devel
+wayland-protocols
+wlroots0.20-devel
+scenefx-devel
+libxcb-devel
+xcb-util-wm-devel
+cJSON-devel
+pcre2-devel
+pixman-devel
+libinput-devel
+libxkbcommon-devel
+pango-devel
+cairo-devel
+glib-devel
+libglvnd-devel
+libdisplay-info-devel
+libdrm-devel
+libliftoff-devel

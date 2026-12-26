@@ -1,0 +1,143 @@
+# Arch Linux packages for Angel OS on MangoWC Custom (official repos only)
+# Install: sudo pacman -S --needed - < packages/arch.txt
+# (lines starting with # and empty lines are ignored by pacman -)
+#
+# Not in official Arch repos (optional / separate):
+#   - mpvpaper 1.9 (GhostNaN fork with stoplist + mpvpaper-holder):
+#       CachyOS repo: sudo pacman -S mpvpaper
+#       или AUR / сборка из исходников: https://github.com/GhostNaN/mpvpaper
+#       или готовые бинарники из extras/mpvpaper (install.sh поставит сам, если ldd проходит)
+#   - noctalia, mangowm, quickshell, waybar — есть в extra (см. ниже)
+#   - fish-обвязка (необязательно): cachyos-fish-config, fish-autopair, fish-pure-prompt, fisher
+
+# ── Desktop / compositor ─────────────────────────────────────────────────────
+mangowm
+noctalia
+quickshell
+waybar
+wlroots0.20
+scenefx
+
+# ── SDDM / Qt ────────────────────────────────────────────────────────────────
+sddm
+capitaine-cursors
+qt6-5compat
+qt6-imageformats
+qt6-multimedia
+qt6-multimedia-ffmpeg
+qt6-svg
+qt6-wayland
+qt6-webengine
+qt6ct
+
+# ── Session, portals, polkit ─────────────────────────────────────────────────
+seatd
+polkit
+polkit-gnome
+networkmanager
+network-manager-applet
+bluez
+bluez-utils
+xdg-desktop-portal
+xdg-desktop-portal-gtk
+xdg-desktop-portal-wlr
+xwayland-satellite
+xorg-xwayland
+libnotify
+xdg-utils
+xdg-user-dirs
+desktop-file-utils
+
+# ── Audio / video ────────────────────────────────────────────────────────────
+pipewire
+pipewire-alsa
+pipewire-jack
+pipewire-pulse
+wireplumber
+gst-plugin-pipewire
+gst-plugins-base
+gst-plugins-good
+gst-libav
+mpv
+ffmpeg
+mangohud
+gamemode
+
+# ── Wayland utilities ────────────────────────────────────────────────────────
+swaybg
+swayidle
+swaylock
+wl-clipboard
+cliphist
+wtype
+wlr-randr
+wlsunset
+grim
+slurp
+satty
+playerctl
+brightnessctl
+fuzzel
+
+# ── Terminals and CLI ────────────────────────────────────────────────────────
+fish
+foot
+kitty
+alacritty
+neovim
+btop
+fastfetch
+pfetch-rs
+cava
+rmpc
+tmux
+dunst
+zathura
+zathura-pdf-mupdf
+starship
+eza
+bat
+fzf
+tealdeer
+zoxide
+jq
+socat
+bubblewrap
+hunspell
+python
+python-pillow
+python-numpy
+python-evdev
+python-gobject
+python-cairo
+python-pip
+git
+curl
+unzip
+less
+man-db
+sudo
+
+# ── Fonts / GTK ──────────────────────────────────────────────────────────────
+noto-fonts
+noto-fonts-cjk
+noto-fonts-emoji
+ttf-dejavu
+ttf-liberation
+ttf-meslo-nerd
+ttf-mononoki-nerd
+ttf-nerd-fonts-symbols-mono
+ttf-terminus-nerd
+gtk3
+gtk4
+adw-gtk-theme
+breeze-gtk
+breeze-icons
+adwaita-icon-theme
+hicolor-icon-theme
+
+# ── Build tools (сборка mango-floatbar / Noctalia из исходников) ─────────────
+gcc
+meson
+ninja
+pkgconf

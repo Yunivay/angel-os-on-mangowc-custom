@@ -1,0 +1,575 @@
+#!/usr/bin/env python3
+"""Настройки Angel OS Custom — окно в стиле AngelOS.
+
+Первая настройка: приветствие терминала (fastfetch):
+  1 — дефолтный AngelOS fastfetch (config.angelos.jsonc)
+  2 — pfetch
+  3 — свой fastfetch пользователя (~/.config/fastfetch/config.jsonc не меняется)
+
+Настройка хранится в ~/.config/angelos-custom/settings.conf (FASTFETCH_MODE=1|2|3).
+"""
+from __future__ import annotations
+
+import html
+import os
+import re
+import subprocess
+import threading
+import unicodedata
+from pathlib import Path
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Gdk", "4.0")
+from gi.repository import Gdk, GLib, Gtk  # noqa: E402
+
+APP_ID = "ru.angelos.CustomSettings"
+CONFIG_HOME = Path(os.environ.get("XDG_CONFIG_HOME") or (Path.home() / ".config"))
+SETTINGS_FILE = CONFIG_HOME / "angelos-custom" / "settings.conf"
+FASTFETCH_DIR = CONFIG_HOME / "fastfetch"
+KITTY_THEME = CONFIG_HOME / "kitty" / "themes" / "noctalia.conf"
+
+CSS = """
+window.angelos-settings {
+    background-color: #18120e;
+    color: #ece0d8;
+    font-family: Inter, "Noto Sans", sans-serif;
+}
+.topbar {
+    background-color: #18120e;
+    padding: 8px 14px 4px 18px;
+}
+.topbar-title {
+    color: #9e8e80;
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.4px;
+}
+.close-btn {
+    background: transparent;
+    background-image: none;
+    border: none;
+    box-shadow: none;
+    color: #9e8e80;
+    padding: 4px 10px;
+    border-radius: 8px;
+    font-size: 14px;
+    min-height: 0;
+    min-width: 0;
+}
+.close-btn:hover {
+    background-color: #2f2924;
+    color: #fdb974;
+}
+.sidebar {
+    background-color: #241f1a;
+    border-right: 1px solid #2f2924;
+    padding: 22px 14px 16px 14px;
+}
+.brand {
+    font-size: 20px;
+    font-weight: 800;
+    color: #ece0d8;
+}
+.brand-sub {
+    font-size: 11px;
+    color: #9e8e80;
+    margin-top: 2px;
+}
+.nav-item {
+    background: transparent;
+    background-image: none;
+    border: none;
+    box-shadow: none;
+    border-radius: 12px;
+    padding: 10px 12px;
+    color: #d6c3b4;
+    font-weight: 600;
+    font-size: 14px;
+}
+.nav-item:hover {
+    background-color: #2f2924;
+}
+.nav-item:checked, .nav-item.active {
+    background-color: #3a2918;
+    color: #fdb974;
+}
+.sidebar-foot {
+    color: #6f6258;
+    font-size: 11px;
+}
+.content {
+    padding: 24px 32px 22px 32px;
+}
+.page-title {
+    font-size: 26px;
+    font-weight: 800;
+    color: #ece0d8;
+}
+.page-sub {
+    font-size: 13px;
+    color: #9e8e80;
+}
+.section-label {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 1px;
+    color: #9e8e80;
+}
+.mode-card {
+    background-color: #241f1a;
+    background-image: none;
+    border: 1px solid #2f2924;
+    border-radius: 14px;
+    padding: 14px 14px;
+    box-shadow: none;
+}
+.mode-card:hover {
+    background-color: #2a231d;
+    border-color: #514439;
+}
+.mode-card:checked {
+    background-color: #33230f;
+    border-color: #fdb974;
+}
+.mode-num {
+    color: #fdb974;
+    font-weight: 800;
+    font-size: 12px;
+}
+.mode-title {
+    font-size: 14px;
+    font-weight: 700;
+    color: #ece0d8;
+}
+.mode-desc {
+    font-size: 11px;
+    color: #9e8e80;
+}
+.preview-card {
+    background-color: #120d09;
+    border: 1px solid #2f2924;
+    border-radius: 16px;
+    padding: 14px 16px 12px 16px;
+}
+.preview-text {
+    font-family: "JetBrains Mono", "JetBrainsMono Nerd Font", monospace;
+    font-size: 12px;
+    color: #ece0d8;
+}
+.hint {
+    color: #6f6258;
+    font-size: 11px;
+}
+"""
+
+
+# ---------- настройки ----------
+
+def read_mode() -> int:
+    try:
+        for line in SETTINGS_FILE.read_text(encoding="utf-8").splitlines():
+            m = re.match(r"\s*FASTFETCH_MODE\s*=\s*([123])\s*$", line)
+            if m:
+                return int(m.group(1))
+    except OSError:
+        pass
+    return 1
+
+
+def save_mode(mode: int) -> None:
+    SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    lines: list[str] = []
+    if SETTINGS_FILE.exists():
+        try:
+            lines = SETTINGS_FILE.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            lines = []
+    out: list[str] = []
+    found = False
+    for line in lines:
+        if re.match(r"\s*FASTFETCH_MODE\s*=", line):
+            if not found:
+                out.append(f"FASTFETCH_MODE={mode}")
+                found = True
+        else:
+            out.append(line)
+    if not found:
+        out.append(f"FASTFETCH_MODE={mode}")
+    SETTINGS_FILE.write_text("\n".join(out) + "\n", encoding="utf-8")
+
+
+# ---------- ANSI → Pango markup ----------
+
+DEFAULT_PALETTE = {
+    0: "#2f2924", 1: "#ffb4ab", 2: "#a6d189", 3: "#fdb974",
+    4: "#8ab4f8", 5: "#d6a4e8", 6: "#8fd3d0", 7: "#ece0d8",
+    8: "#9e8e80", 9: "#ffb4ab", 10: "#b8e09a", 11: "#fdd49e",
+    12: "#a8c7fa", 13: "#e6c2f2", 14: "#a9e6e3", 15: "#ffffff",
+}
+
+
+def load_palette() -> dict[int, str]:
+    """Цвета терминала из темы Noctalia (kitty/themes/noctalia.conf), если есть."""
+    pal = dict(DEFAULT_PALETTE)
+    try:
+        for line in KITTY_THEME.read_text(encoding="utf-8", errors="replace").splitlines():
+            m = re.match(r"\s*color(\d+)\s+(#[0-9a-fA-F]{6})", line)
+            if m:
+                pal[int(m.group(1))] = m.group(2)
+    except OSError:
+        pass
+    return pal
+
+
+CSI_RE = re.compile(r"\x1b\[([0-9;?]*)([@-~])")
+
+
+def _hex(r: int, g: int, b: int) -> str:
+    return f"#{max(0, min(255, r)):02x}{max(0, min(255, g)):02x}{max(0, min(255, b)):02x}"
+
+
+def _cell_width(ch: str) -> int:
+    if unicodedata.combining(ch):
+        return 0
+    return 2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1
+
+
+def ansi_to_markup(text: str, palette: dict[int, str]) -> str:
+    """Превращает ANSI-вывод fastfetch/pfetch (включая \x1b[<n>G) в Pango markup."""
+    out: list[str] = []
+    fg: str | None = None
+    bg: str | None = None
+    bold = False
+    column = 0  # текущая колонка в строке (0-based), как в терминале
+
+    def advance(chunk: str) -> None:
+        nonlocal column
+        for ch in chunk:
+            if ch == "\n":
+                column = 0
+            elif ch == "\r":
+                pass
+            elif ch == "\t":
+                column = (column // 8 + 1) * 8
+            else:
+                column += _cell_width(ch)
+
+    def emit(chunk: str) -> None:
+        if not chunk:
+            return
+        chunk = chunk.replace("\r", "")
+        advance(chunk)
+        body = html.escape(chunk, quote=False)
+        attrs: list[str] = []
+        if fg:
+            attrs.append(f'foreground="{fg}"')
+        if bg:
+            attrs.append(f'background="{bg}"')
+        if bold:
+            attrs.append('font_weight="bold"')
+        if attrs:
+            out.append("<span " + " ".join(attrs) + ">" + body + "</span>")
+        else:
+            out.append(body)
+
+    pos = 0
+    while True:
+        m = CSI_RE.search(text, pos)
+        if m is None:
+            emit(text[pos:])
+            break
+        emit(text[pos:m.start()])
+        pos = m.end()
+        raw, final = m.group(1), m.group(2)
+
+        if final == "G":
+            # курсор в абсолютную колонку N (1-based): добиваем строку пробелами
+            try:
+                target = int(raw) if raw.isdigit() else 1
+            except ValueError:
+                target = 1
+            if target - 1 > column:
+                pad = target - 1 - column
+                out.append(" " * pad)
+                column += pad
+            continue
+        if final != "m":
+            continue
+
+        params = [int(x) if x else 0 for x in raw.split(";")] if raw else [0]
+        i = 0
+        while i < len(params):
+            p = params[i]
+            if p == 0:
+                fg = bg = None
+                bold = False
+            elif p == 1:
+                bold = True
+            elif p == 22:
+                bold = False
+            elif p == 39:
+                fg = None
+            elif p == 49:
+                bg = None
+            elif 30 <= p <= 37:
+                fg = palette.get(p - 30)
+            elif 90 <= p <= 97:
+                fg = palette.get(p - 90 + 8)
+            elif 40 <= p <= 47:
+                bg = palette.get(p - 40)
+            elif 100 <= p <= 107:
+                bg = palette.get(p - 100 + 8)
+            elif p in (38, 48) and i + 1 < len(params):
+                if params[i + 1] == 2 and i + 4 < len(params):
+                    col = _hex(params[i + 2], params[i + 3], params[i + 4])
+                    if p == 38:
+                        fg = col
+                    else:
+                        bg = col
+                    i += 4
+                elif params[i + 1] == 5 and i + 2 < len(params):
+                    idx = params[i + 2]
+                    col = palette.get(idx, DEFAULT_PALETTE.get(idx))
+                    if p == 38:
+                        fg = col
+                    else:
+                        bg = col
+                    i += 2
+            i += 1
+    return "".join(out)
+
+
+# ---------- превью ----------
+
+def _pfetch_supports_color() -> bool:
+    try:
+        res = subprocess.run(["pfetch", "--help"], capture_output=True, text=True, timeout=5)
+        return "--color" in (res.stdout + res.stderr)
+    except Exception:
+        return False
+
+
+def preview_command(mode: int) -> list[str]:
+    if mode == 1:
+        conf = FASTFETCH_DIR / "config.angelos.jsonc"
+        cmd = ["fastfetch", "--pipe", "false"]
+        if conf.exists():
+            cmd += ["--config", str(conf)]
+        return cmd
+    if mode == 2:
+        if _pfetch_supports_color():
+            return ["pfetch", "--color"]
+        return ["pfetch"]
+    return ["fastfetch", "--pipe", "false"]
+
+
+def run_preview(mode: int) -> str:
+    cmd = preview_command(mode)
+    try:
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
+        out = (res.stdout or "") + (res.stderr or "")
+        if not out.strip():
+            out = f"{cmd[0]}: пустой вывод"
+        return out
+    except FileNotFoundError:
+        return f"{cmd[0]} не установлен"
+    except subprocess.TimeoutExpired:
+        return f"{cmd[0]}: превышено время ожидания"
+    except Exception as exc:  # noqa: BLE001
+        return f"ошибка: {exc}"
+
+
+# ---------- интерфейс ----------
+
+def label(text: str, *classes: str, xalign: float = 0.0) -> Gtk.Label:
+    lbl = Gtk.Label(label=text)
+    lbl.set_xalign(xalign)
+    for cls in classes:
+        lbl.add_css_class(cls)
+    return lbl
+
+
+class SettingsWindow(Gtk.ApplicationWindow):
+    def __init__(self, app: Gtk.Application) -> None:
+        super().__init__(application=app)
+        self.set_title("Настройки Angel OS Custom")
+        self.set_default_size(1040, 720)
+        self.set_decorated(False)
+        self.add_css_class("angelos-settings")
+        self.palette = load_palette()
+        self.mode = read_mode()
+        self._gen = 0
+        self._loading = True
+        self.buttons: list[Gtk.ToggleButton] = []
+
+        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        self.set_child(root)
+
+        # верхняя полоса (перетаскивание окна + закрытие)
+        top = Gtk.WindowHandle()
+        bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        bar.add_css_class("topbar")
+        title = label("Настройки Angel OS Custom", "topbar-title")
+        title.set_hexpand(True)
+        bar.append(title)
+        close_btn = Gtk.Button(label="✕")
+        close_btn.add_css_class("close-btn")
+        close_btn.set_valign(Gtk.Align.CENTER)
+        close_btn.connect("clicked", lambda *_: self.close())
+        bar.append(close_btn)
+        top.set_child(bar)
+        root.append(top)
+
+        body = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        body.set_vexpand(True)
+        root.append(body)
+
+        # сайдбар
+        side = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        side.add_css_class("sidebar")
+        side.set_size_request(230, -1)
+        side.append(label("Angel OS", "brand"))
+        side.append(label("MangoWC · Noctalia", "brand-sub"))
+        spacer = Gtk.Box()
+        spacer.set_size_request(-1, 18)
+        side.append(spacer)
+        nav = Gtk.ToggleButton(label="Fastfetch")
+        nav.add_css_class("nav-item")
+        nav.set_active(True)
+        side.append(nav)
+        side_tail = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        side_tail.set_vexpand(True)
+        side_tail.set_valign(Gtk.Align.END)
+        side_tail.append(label("Angel OS Custom", "sidebar-foot"))
+        side.append(side_tail)
+        body.append(side)
+
+        # контент
+        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+        content.add_css_class("content")
+        content.set_hexpand(True)
+        body.append(content)
+
+        content.append(label("Fastfetch", "page-title"))
+        content.append(label("Что печатать в новом терминале при запуске fish.", "page-sub"))
+
+        section = label("РЕЖИМ", "section-label")
+        section.set_margin_top(8)
+        content.append(section)
+
+        cards = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12, homogeneous=True)
+        modes = [
+            (1, "AngelOS fastfetch", "Дефолтный вывод с логотипом AngelOS"),
+            (2, "pfetch", "Простой и лёгкий вывод системы"),
+            (3, "Свой fastfetch", "Твой ~/.config/fastfetch/config.jsonc, файл не меняется"),
+        ]
+        for num, name, desc in modes:
+            btn = Gtk.ToggleButton()
+            btn.add_css_class("mode-card")
+            btn.set_hexpand(True)
+            btn.set_valign(Gtk.Align.FILL)
+            inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            inner.set_halign(Gtk.Align.FILL)
+            inner.set_hexpand(True)
+            inner.append(label(f"0{num}", "mode-num"))
+            inner.append(label(name, "mode-title"))
+            d = label(desc, "mode-desc")
+            d.set_wrap(True)
+            d.set_max_width_chars(26)
+            inner.append(d)
+            btn.set_child(inner)
+            if self.buttons:
+                btn.set_group(self.buttons[0])
+            btn.connect("toggled", self._on_toggled, num)
+            self.buttons.append(btn)
+            cards.append(btn)
+        content.append(cards)
+
+        prev_head = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        prev_head.set_margin_top(8)
+        prev_head.append(label("ПРЕДПРОСМОТР", "section-label"))
+        content.append(prev_head)
+
+        prev_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        prev_card.add_css_class("preview-card")
+        prev_card.set_vexpand(True)
+        self.preview_label = label("", "preview-text")
+        self.preview_label.set_selectable(True)
+        self.preview_label.set_wrap(False)
+        self.preview_label.set_valign(Gtk.Align.START)
+        self.scroll = Gtk.ScrolledWindow()
+        self.scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
+        self.scroll.set_vexpand(True)
+        self.scroll.set_child(self.preview_label)
+        prev_card.append(self.scroll)
+        content.append(prev_card)
+
+        content.append(label("Изменения применяются в новых терминалах.", "hint"))
+
+        key = Gtk.EventControllerKey()
+        key.connect("key-pressed", self._on_key)
+        self.add_controller(key)
+
+        self._loading = False
+        self._select(self.mode)
+
+    def _on_key(self, _c, keyval, _code, _state) -> bool:
+        if keyval == Gdk.KEY_Escape:
+            self.close()
+            return True
+        return False
+
+    def _select(self, mode: int) -> None:
+        self._loading = True
+        self.buttons[mode - 1].set_active(True)
+        self._loading = False
+        self.mode = mode
+        self.refresh_preview(mode)
+
+    def _on_toggled(self, btn: Gtk.ToggleButton, mode: int) -> None:
+        if self._loading or not btn.get_active():
+            return
+        self.mode = mode
+        save_mode(mode)
+        self.refresh_preview(mode)
+
+    def refresh_preview(self, mode: int) -> None:
+        self._gen += 1
+        gen = self._gen
+        self.preview_label.set_markup('<span foreground="#9e8e80">запускаю…</span>')
+
+        def work() -> None:
+            out = run_preview(mode)
+            GLib.idle_add(self._show_preview, gen, out)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _show_preview(self, gen: int, out: str) -> bool:
+        if gen != self._gen:
+            return False
+        self.preview_label.set_markup(ansi_to_markup(out, self.palette))
+        return False
+
+
+class SettingsApp(Gtk.Application):
+    def __init__(self) -> None:
+        super().__init__(application_id=APP_ID)
+        self.window: SettingsWindow | None = None
+
+    def do_activate(self) -> None:
+        if self.window is None:
+            self.window = SettingsWindow(self)
+            provider = Gtk.CssProvider()
+            provider.load_from_data(CSS.encode("utf-8"))
+            display = Gdk.Display.get_default()
+            if display is not None:
+                Gtk.StyleContext.add_provider_for_display(
+                    display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+                )
+        self.window.present()
+
+
+if __name__ == "__main__":
+    SettingsApp().run(None)

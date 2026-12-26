@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Настройки Angel OS Custom
+Name[en]=Angel OS Custom Settings
+Comment=Fastfetch: AngelOS, pfetch или свой конфиг
+Comment[en]=Fastfetch: AngelOS, pfetch or your own config
+Exec=/home/love/.local/bin/angelos-custom-settings
+Icon=preferences-system
+Terminal=false
+Categories=Settings;DesktopSettings;
+Keywords=settings;fastfetch;pfetch;angelos;
+StartupNotify=true

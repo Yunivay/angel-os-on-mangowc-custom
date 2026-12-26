@@ -1,0 +1,242 @@
+#!/usr/bin/env python3
+"""mango-game-mode — игровой режим для MangoWM.
+
+Пока на активном теге видно полноэкранное окно (игра, видео), композитор
+отключает эффекты: анимации, blur, тени. Когда полноэкранное окно исчезает,
+настройки возвращаются из конфига (mmsg dispatch reload_config).
+
+    mango-game-mode auto    — демон: следит за окнами через mmsg watch
+    mango-game-mode toggle  — вкл/выкл вручную (клавиша Super+Shift+G)
+    mango-game-mode status  — показать состояние
+
+Ручное переключение действует, пока не сменится состояние «есть ли на экране
+полноэкранное окно»: при следующем запуске/закрытии игры снова рулит автоматика.
+"""
+from __future__ import annotations
+
+import json
+import os
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+RUNTIME = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}") / "mango-game-mode"
+ACTIVE = RUNTIME / "active"          # "1" — эффекты композитора выключены
+FULLSCREEN = RUNTIME / "fullscreen"  # "1" — на экране есть полноэкранное окно
+MANUAL = RUNTIME / "manual.json"     # ручной override: {"want": bool, "fs": bool}
+LOCK = RUNTIME / "auto.lock"
+LOG = RUNTIME / "log"
+
+# Что выключаем на время игры (mmsg dispatch setoption,<ключ>,<значение>).
+EFFECTS_OFF = (
+    ("animations", 0),
+    ("layer_animations", 0),
+    ("blur", 0),
+    ("shadows", 0),
+    ("layer_shadows", 0),
+)
+
+
+class Stop(Exception):
+    """Сигнал завершения демона."""
+
+
+def log(msg: str) -> None:
+    try:
+        RUNTIME.mkdir(parents=True, exist_ok=True)
+        with LOG.open("a") as f:
+            f.write(f"{time.strftime('%F %T')} {msg}\n")
+    except OSError:
+        pass
+
+
+def mmsg(*args):
+    """Вызвать mmsg и вернуть разобранный JSON (или None при ошибке)."""
+    try:
+        p = subprocess.run(
+            ["mmsg", *map(str, args)],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+        if p.returncode != 0:
+            return None
+        out = p.stdout.strip()
+        return json.loads(out) if out else None
+    except (OSError, subprocess.SubprocessError, json.JSONDecodeError):
+        return None
+
+
+def clients():
+    reply = mmsg("get", "all-clients")
+    if isinstance(reply, dict):
+        return reply.get("clients") or []
+    return []
+
+
+def fullscreen_active(cls) -> bool:
+    """Есть ли на активном теге видимое полноэкранное окно."""
+    return any(
+        c.get("is_fullscreen") and c.get("is_visible") and not c.get("is_minimized")
+        for c in cls
+    )
+
+
+def read_state(path: Path) -> str:
+    try:
+        return path.read_text().strip()
+    except OSError:
+        return ""
+
+
+def write_state(path: Path, value: str) -> None:
+    RUNTIME.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"{value}\n")
+
+
+def read_manual():
+    try:
+        data = json.loads(MANUAL.read_text())
+        if isinstance(data, dict) and isinstance(data.get("want"), bool) and isinstance(data.get("fs"), bool):
+            return data
+    except (OSError, json.JSONDecodeError):
+        pass
+    return None
+
+
+def is_active() -> bool:
+    return read_state(ACTIVE) == "1"
+
+
+def apply_mode(on: bool) -> None:
+    """Включить/выключить игровой режим в композиторе."""
+    if on:
+        for key, value in EFFECTS_OFF:
+            mmsg("dispatch", "setoption", key, value)
+    else:
+        # Возвращает значения из конфига (animations=1, blur=1, shadows=1 и т.д.).
+        mmsg("dispatch", "reload_config")
+    write_state(ACTIVE, "1" if on else "0")
+    log(f"mode={'on' if on else 'off'}")
+
+
+def notify(text: str) -> None:
+    if os.environ.get("MANGO_GAME_MODE_QUIET"):
+        return
+    try:
+        subprocess.Popen(
+            ["notify-send", "-a", "MangoWM", "-i", "applications-games", "Игровой режим", text],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    except OSError:
+        pass
+
+
+def cmd_toggle() -> int:
+    fs = fullscreen_active(clients())
+    want = not is_active()
+    RUNTIME.mkdir(parents=True, exist_ok=True)
+    MANUAL.write_text(json.dumps({"want": want, "fs": fs}))
+    apply_mode(want)
+    write_state(FULLSCREEN, "1" if fs else "0")
+    notify(
+        "включён — эффекты композитора выключены"
+        if want
+        else "выключен — эффекты композитора возвращены"
+    )
+    print("game mode:", "on" if want else "off")
+    return 0
+
+
+def cmd_status() -> int:
+    print(
+        f"game_mode={'on' if is_active() else 'off'} "
+        f"fullscreen={read_state(FULLSCREEN) == '1'} "
+        f"manual={read_manual()}"
+    )
+    return 0
+
+
+def cmd_auto() -> int:
+    import fcntl
+
+    RUNTIME.mkdir(parents=True, exist_ok=True)
+    lock_fd = LOCK.open("w")
+    try:
+        fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return 0  # демон уже запущен
+
+    def stop(*_args):
+        raise Stop()
+
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
+    signal.signal(signal.SIGHUP, signal.SIG_IGN)
+
+    def sync() -> None:
+        fs = fullscreen_active(clients())
+        manual = read_manual()
+        # Ручной override живёт только в рамках того же состояния fullscreen.
+        if manual is not None and manual["fs"] != fs:
+            MANUAL.unlink(missing_ok=True)
+            manual = None
+        want = manual["want"] if manual else fs
+        write_state(FULLSCREEN, "1" if fs else "0")
+        if want != is_active():
+            apply_mode(want)
+
+    log("auto: start")
+    try:
+        sync()
+        while True:
+            try:
+                proc = subprocess.Popen(
+                    ["mmsg", "watch", "all-clients"],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL,
+                    text=True,
+                    bufsize=1,
+                )
+            except OSError as exc:
+                log(f"auto: watch failed: {exc!r}")
+                time.sleep(2)
+                continue
+            try:
+                assert proc.stdout is not None
+                for _line in proc.stdout:
+                    try:
+                        sync()
+                    except Exception as exc:  # noqa: BLE001 — демон не должен падать
+                        log(f"auto: sync error: {exc!r}")
+            finally:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+            time.sleep(1)
+    except Stop:
+        pass
+    finally:
+        log("auto: stop")
+    return 0
+
+
+def main() -> int:
+    cmd = sys.argv[1] if len(sys.argv) > 1 else "status"
+    if cmd == "auto":
+        return cmd_auto()
+    if cmd == "toggle":
+        return cmd_toggle()
+    if cmd == "status":
+        return cmd_status()
+    print("usage: mango-game-mode {auto|toggle|status}", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,689 @@
+#!/usr/bin/env python3
+"""Live (video) wallpapers for MangoWM + Noctalia.
+
+Each live wallpaper lives in ~/Pictures/live-wallpapers/<id>/:
+  * the video file (<id>.mp4, video.mp4, ...)
+  * poster.png - a still frame exposed in Noctalia's wallpaper picker through
+    the symlink ~/Pictures/wallpapers/<id>.png
+
+Noctalia keeps drawing the poster (so its dynamic M3 palette and Mango theme
+stay in sync); the background daemon watches the active Noctalia wallpaper and
+plays the matching video with mpvpaper on top of Noctalia's background layer.
+Picking any normal static wallpaper in Noctalia stops mpvpaper automatically.
+"""
+
+import argparse
+import fcntl
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+HOME = Path.home()
+WALL_DIR = HOME / "Pictures" / "wallpapers"
+LIVE_DIR = HOME / "Pictures" / "live-wallpapers"
+STATE_DIR = HOME / ".local" / "state" / "live-wall"
+STATE_FILE = STATE_DIR / "state.json"
+DAEMON_PID_FILE = STATE_DIR / "daemon.pid"
+LOCK_FILE = STATE_DIR / "daemon.lock"
+DAEMON_LOG = STATE_DIR / "daemon.log"
+MPV_LOG = STATE_DIR / "mpvpaper.log"
+MPV_PID_FILE = STATE_DIR / "mpvpaper.pid"
+MPV_ID_FILE = STATE_DIR / "mpvpaper.id"
+MPV_OUTPUTS_FILE = STATE_DIR / "mpvpaper.outputs"
+MPVPAPER = HOME / ".local" / "bin" / "mpvpaper"
+if not MPVPAPER.is_file():
+    _mpvpaper = shutil.which("mpvpaper")
+    if _mpvpaper:
+        MPVPAPER = Path(_mpvpaper)
+NOCTALIA = shutil.which("noctalia") or "/usr/bin/noctalia"
+SETTINGS = HOME / ".local" / "state" / "noctalia" / "settings.toml"
+VIDEO_EXTS = (".mp4", ".webm", ".mkv", ".mov", ".m4v")
+MPV_OPTIONS = "no-audio loop hwdec=auto"
+POLL_INTERVAL = 0.4
+SCAN_FALLBACK = 2.0
+START_DELAY = 2.0
+
+
+# ── logging / state ───────────────────────────────────────────────────────────
+
+def log(msg: str) -> None:
+    try:
+        STATE_DIR.mkdir(parents=True, exist_ok=True)
+        if DAEMON_LOG.exists() and DAEMON_LOG.stat().st_size > 512 * 1024:
+            DAEMON_LOG.write_text("")
+        with DAEMON_LOG.open("a", encoding="utf-8") as fh:
+            fh.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {msg}\n")
+    except OSError:
+        pass
+
+
+def read_state() -> dict:
+    try:
+        data = json.loads(STATE_FILE.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            data = {}
+    except Exception:
+        data = {}
+    data.setdefault("selected", None)
+    data.setdefault("paused", False)
+    data.setdefault("last_id", None)
+    return data
+
+
+def write_state(state: dict) -> None:
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = STATE_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp, STATE_FILE)
+
+
+def update_state(**fields) -> dict:
+    state = read_state()
+    state.update(fields)
+    write_state(state)
+    return state
+
+
+# ── live wallpaper discovery ──────────────────────────────────────────────────
+
+def find_video(folder: Path):
+    for name in (f"{folder.name}.mp4", f"{folder.name}.webm", f"{folder.name}.mkv",
+                 "video.mp4", "video.webm", "video.mkv"):
+        p = folder / name
+        if p.is_file():
+            return p
+    vids = sorted(
+        p for p in folder.iterdir()
+        if p.is_file() and p.suffix.lower() in VIDEO_EXTS and not p.name.startswith(".")
+    )
+    return vids[0] if vids else None
+
+
+def find_poster(folder: Path):
+    for name in ("poster.png", "poster.jpg", "poster.jpeg", "poster.webp", "poster.avif"):
+        p = folder / name
+        if p.is_file():
+            return p
+    return None
+
+
+def live_folders() -> list[Path]:
+    if not LIVE_DIR.is_dir():
+        return []
+    return [
+        p for p in sorted(LIVE_DIR.iterdir(), key=lambda x: x.name.lower())
+        if p.is_dir() and not p.name.startswith(".") and find_video(p)
+    ]
+
+
+def find_live(name: str | None):
+    if not name:
+        return None
+    raw = Path(name).expanduser()
+    candidates = [
+        LIVE_DIR / name,
+        raw,
+        raw.parent if raw.is_file() else raw,
+    ]
+    for cand in candidates:
+        try:
+            cand = cand.resolve()
+        except OSError:
+            continue
+        if cand.is_dir() and cand.parent == LIVE_DIR.resolve() and find_video(cand):
+            return cand
+        for folder in live_folders():
+            if folder.name == name or str(folder) == str(cand):
+                return folder
+    return None
+
+
+def ensure_poster_link(folder: Path):
+    poster = find_poster(folder)
+    if not poster:
+        return None
+    link = WALL_DIR / f"{folder.name}.png"
+    target = os.path.relpath(poster, WALL_DIR)
+    try:
+        if link.is_symlink():
+            if os.readlink(link) != target:
+                link.unlink()
+                link.symlink_to(target)
+        elif not link.exists():
+            WALL_DIR.mkdir(parents=True, exist_ok=True)
+            link.symlink_to(target)
+    except OSError as exc:
+        log(f"failed to create poster link {link}: {exc}")
+    return link
+
+
+def resolve_live_id(path: str | None):
+    if not path:
+        return None
+    try:
+        resolved = Path(path).expanduser().resolve(strict=False)
+    except OSError:
+        return None
+    for folder in live_folders():
+        poster = find_poster(folder)
+        if poster and poster.resolve() == resolved:
+            return folder.name
+    return None
+
+
+# ── processes ─────────────────────────────────────────────────────────────────
+
+def proc_cmdline(pid: int) -> list[str]:
+    try:
+        data = Path(f"/proc/{pid}/cmdline").read_bytes()
+        return [p.decode("utf-8", "replace") for p in data.split(b"\0") if p]
+    except OSError:
+        return []
+
+
+def proc_alive(pid: int) -> bool:
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text()
+        if stat.rsplit(")", 1)[1].split()[0] == "Z":
+            return False
+        os.kill(pid, 0)
+        return True
+    except (OSError, IndexError):
+        return False
+
+
+def read_pid(path: Path):
+    try:
+        return int(path.read_text().strip())
+    except Exception:
+        return None
+
+
+def mpvpaper_pids() -> list[int]:
+    pids = []
+    me = os.getpid()
+    target = str(MPVPAPER)
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdigit():
+            continue
+        pid = int(entry.name)
+        if pid == me:
+            continue
+        cmd = proc_cmdline(pid)
+        if cmd and (cmd[0] == target or cmd[0].endswith("/mpvpaper")):
+            # Only real wallpaper players (their video path lives under LIVE_DIR);
+            # ignore short-lived `mpvpaper -d` probes run concurrently by CLI commands.
+            if any(str(LIVE_DIR) in arg for arg in cmd[1:]) and proc_alive(pid):
+                pids.append(pid)
+    return pids
+
+
+def reap_children() -> None:
+    while True:
+        try:
+            pid, _ = os.waitpid(-1, os.WNOHANG)
+            if pid <= 0:
+                break
+        except ChildProcessError:
+            break
+        except OSError:
+            break
+
+
+def stop_mpvpaper() -> None:
+    pids = set(mpvpaper_pids())
+    pid = read_pid(MPV_PID_FILE)
+    if pid and proc_alive(pid):
+        pids.add(pid)
+    if pids:
+        log(f"stopping mpvpaper (pid {', '.join(map(str, sorted(pids)))})")
+        for pid in pids:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except OSError:
+                pass
+        deadline = time.monotonic() + 1.0
+        while time.monotonic() < deadline and any(proc_alive(p) for p in pids):
+            time.sleep(0.05)
+    for f in (MPV_PID_FILE, MPV_ID_FILE, MPV_OUTPUTS_FILE):
+        try:
+            f.unlink()
+        except OSError:
+            pass
+    reap_children()
+
+
+def noctalia_pid():
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            if (entry / "comm").read_text().strip() == "noctalia":
+                return int(entry.name)
+        except OSError:
+            continue
+    return None
+
+
+def detect_outputs() -> list[str]:
+    try:
+        res = subprocess.run(
+            [str(MPVPAPER), "-d"],
+            capture_output=True, text=True, timeout=3, check=False,
+        )
+        outs = re.findall(r"\[\*\] Output:\s+(\S+)", res.stdout)
+        # Preserve order, drop duplicates
+        seen = []
+        for o in outs:
+            if o not in seen:
+                seen.append(o)
+        return seen
+    except Exception:
+        return []
+
+
+def noctalia_get(connector=None):
+    cmd = [NOCTALIA, "msg", "wallpaper-get"]
+    if connector:
+        cmd.append(connector)
+    try:
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=3, check=False)
+        if res.returncode != 0:
+            return None
+        return res.stdout.strip() or None
+    except Exception:
+        return None
+
+
+def scan_noctalia():
+    outputs = detect_outputs()
+    targets = outputs if outputs else [None]
+    matches = []
+    ok = False
+    for out in targets:
+        path = noctalia_get(out)
+        if path is None:
+            continue
+        ok = True
+        live_id = resolve_live_id(path)
+        if live_id:
+            matches.append((out, live_id))
+    return ok, outputs, matches
+
+
+def playing_signature():
+    pid = read_pid(MPV_PID_FILE)
+    if not pid or not proc_alive(pid):
+        return None
+    try:
+        live_id = MPV_ID_FILE.read_text().strip()
+        outputs = MPV_OUTPUTS_FILE.read_text().strip()
+    except OSError:
+        return None
+    return live_id, outputs
+
+
+def start_mpvpaper(live_id: str, live_outputs: list[str]) -> None:
+    folder = find_live(live_id)
+    if not folder:
+        log(f"start failed: live wallpaper '{live_id}' not found")
+        return
+    video = find_video(folder)
+    if not video or not video.is_file():
+        log(f"start failed: no video for '{live_id}'")
+        return
+    outputs_arg = " ".join(live_outputs) if live_outputs else "ALL"
+    cmd = [
+        str(MPVPAPER),
+        "-p", "-a", "MAX",
+        "-o", MPV_OPTIONS,
+        outputs_arg,
+        str(video),
+    ]
+    log(f"starting mpvpaper: {' '.join(cmd)}")
+    try:
+        with MPV_LOG.open("wb") as logf:
+            proc = subprocess.Popen(
+                cmd,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=logf,
+                start_new_session=True,
+                close_fds=True,
+            )
+    except OSError as exc:
+        log(f"failed to spawn mpvpaper: {exc}")
+        return
+    time.sleep(0.25)
+    if not proc_alive(proc.pid):
+        log(f"mpvpaper exited immediately (code {proc.poll()})")
+        return
+    MPV_PID_FILE.write_text(str(proc.pid))
+    MPV_ID_FILE.write_text(live_id)
+    MPV_OUTPUTS_FILE.write_text(outputs_arg)
+
+
+# ── daemon ────────────────────────────────────────────────────────────────────
+
+def daemon_running():
+    pid = read_pid(DAEMON_PID_FILE)
+    if not pid or not proc_alive(pid):
+        return None
+    cmd = proc_cmdline(pid)
+    if any("live-wall" in part for part in cmd) and "daemon" in cmd:
+        return pid
+    return None
+
+
+def ensure_daemon() -> bool:
+    if daemon_running():
+        return True
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    try:
+        subprocess.Popen(
+            [sys.executable, str(Path(__file__).resolve()), "daemon"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+            close_fds=True,
+        )
+    except OSError as exc:
+        log(f"failed to start daemon: {exc}")
+        return False
+    deadline = time.monotonic() + 2.5
+    while time.monotonic() < deadline:
+        if daemon_running():
+            return True
+        time.sleep(0.1)
+    return False
+
+
+def run_daemon() -> int:
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    lock = LOCK_FILE.open("w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return 0
+    DAEMON_PID_FILE.write_text(str(os.getpid()))
+    log(f"daemon started (pid {os.getpid()})")
+
+    # Clean up anything left by a previous daemon / session.
+    stop_mpvpaper()
+
+    scanned_ok = False
+    outputs: list[str] = []
+    matches: list[tuple[str | None, str]] = []
+    last_sig = None
+    last_scan = 0.0
+    started_once = False
+    last_noctalia_pid = None
+
+    try:
+        while True:
+            reap_children()
+            np = noctalia_pid()
+            if last_noctalia_pid is not None and np is not None and np != last_noctalia_pid:
+                log(f"noctalia restarted (pid {last_noctalia_pid} -> {np}); restarting mpvpaper above background")
+                stop_mpvpaper()
+                started_once = False
+                time.sleep(START_DELAY)
+            if np is not None:
+                last_noctalia_pid = np
+            sig = None
+            try:
+                st = SETTINGS.stat()
+                sig = (st.st_mtime_ns, st.st_size)
+            except OSError:
+                pass
+            now = time.monotonic()
+            if (not scanned_ok) or sig != last_sig or (now - last_scan) >= SCAN_FALLBACK:
+                ok, outs, ms = scan_noctalia()
+                last_sig = sig
+                last_scan = now
+                if ok:
+                    scanned_ok = True
+                    outputs = outs
+                    matches = ms
+
+            if scanned_ok:
+                state = read_state()
+                if matches:
+                    live_id = matches[0][1]
+                    live_outputs = [o for o, i in matches if i == live_id and o]
+                    if not live_outputs:
+                        live_outputs = outputs
+                    if state.get("selected") != live_id or state.get("last_id") != live_id:
+                        state["selected"] = live_id
+                        state["last_id"] = live_id
+                        write_state(state)
+                        log(f"active live wallpaper: {live_id} "
+                            f"({', '.join(live_outputs) or 'ALL'}); poster link active")
+                    if state.get("paused"):
+                        if mpvpaper_pids():
+                            stop_mpvpaper()
+                    else:
+                        want_outputs = " ".join(live_outputs) if live_outputs else "ALL"
+                        sig_now = playing_signature()
+                        if sig_now != (live_id, want_outputs):
+                            if sig_now or mpvpaper_pids():
+                                stop_mpvpaper()
+                            # Give Noctalia a moment to create/finish its background
+                            # surface so mpvpaper's layer surface ends up above it.
+                            time.sleep(START_DELAY if not started_once else 0.6)
+                            started_once = True
+                            start_mpvpaper(live_id, live_outputs)
+                        else:
+                            started_once = True
+                else:
+                    if mpvpaper_pids() or playing_signature() is not None:
+                        stop_mpvpaper()
+                    if state.get("selected") is not None or state.get("paused"):
+                        state["selected"] = None
+                        state["paused"] = False
+                        write_state(state)
+                        log("static wallpaper active; live playback off")
+            time.sleep(POLL_INTERVAL)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        log("daemon exiting")
+        try:
+            DAEMON_PID_FILE.unlink()
+        except OSError:
+            pass
+    return 0
+
+
+# ── CLI commands ──────────────────────────────────────────────────────────────
+
+def output_list(live_outputs: list[str]) -> str:
+    return ", ".join(live_outputs) if live_outputs else "ALL"
+
+
+def cmd_list(_args) -> int:
+    folders = live_folders()
+    if not folders:
+        print(f"Нет живых обоев в {LIVE_DIR}")
+        return 0
+    ok, outputs, matches = scan_noctalia()
+    active = matches[0][1] if matches else None
+    state = read_state()
+    for folder in folders:
+        mark = " *" if folder.name == active else ""
+        status = ""
+        if folder.name == active:
+            status = " [пауза]" if state.get("paused") else " [играет]"
+        print(f"{folder.name}{mark}{status}")
+        print(f"  видео:  {find_video(folder)}")
+        poster = find_poster(folder)
+        if poster:
+            print(f"  постер: {WALL_DIR / (folder.name + '.png')}")
+    return 0
+
+
+def cmd_status(_args) -> int:
+    ok, outputs, matches = scan_noctalia()
+    state = read_state()
+    print(f"Noctalia: {'доступна' if ok else 'недоступна'}")
+    if not ok:
+        return 1
+    for out in (outputs or [None]):
+        path = noctalia_get(out)
+        live_id = resolve_live_id(path)
+        label = out or "default"
+        print(f"{label}: {path or '-'}" + (f"  -> live:{live_id}" if live_id else ""))
+    print(f"selected: {state.get('selected')}  paused: {state.get('paused')}")
+    sig = playing_signature()
+    pids = mpvpaper_pids()
+    if sig:
+        print(f"mpvpaper: запущен pid={', '.join(map(str, pids))} id={sig[0]} outputs={sig[1]}")
+    else:
+        print("mpvpaper: не запущен")
+    return 0
+
+
+def cmd_set(args) -> int:
+    folder = find_live(args.name)
+    if not folder:
+        print(f"Живые обои '{args.name}' не найдены. Доступные:", file=sys.stderr)
+        for f in live_folders():
+            print(f"  {f.name}", file=sys.stderr)
+        return 2
+    link = ensure_poster_link(folder)
+    if not link or not find_poster(folder):
+        print(f"У '{folder.name}' нет постера (poster.png) для панели Noctalia", file=sys.stderr)
+        return 2
+    ensure_daemon()
+    update_state(paused=False, selected=folder.name, last_id=folder.name)
+    res = subprocess.run(
+        [NOCTALIA, "msg", "wallpaper-set", str(link)],
+        capture_output=True, text=True, check=False,
+    )
+    if res.returncode != 0:
+        print(f"Не удалось поставить обои через Noctalia: {res.stderr.strip() or res.stdout.strip()}",
+              file=sys.stderr)
+        return 1
+    # Wait until the daemon has picked it up and started playback.
+    deadline = time.monotonic() + 6.0
+    while time.monotonic() < deadline:
+        sig = playing_signature()
+        if sig and sig[0] == folder.name:
+            print(f"Живые обои включены: {folder.name} ({find_video(folder)})")
+            return 0
+        time.sleep(0.2)
+    print(f"Обои выбраны: {folder.name}, но mpvpaper ещё не запустился "
+          f"(проверь: live-wall status; лог: {DAEMON_LOG})", file=sys.stderr)
+    return 1
+
+
+def cmd_toggle(_args) -> int:
+    ok, outputs, matches = scan_noctalia()
+    state = read_state()
+    if matches:
+        new_paused = not bool(state.get("paused"))
+        update_state(paused=new_paused, selected=matches[0][1])
+        ensure_daemon()
+        print("Живые обои на паузе (статичный постер)" if new_paused
+              else "Живые обои возобновлены")
+        return 0
+    # Not currently on a live poster: switch to the last/first live wallpaper.
+    folder = find_live(state.get("last_id"))
+    if not folder:
+        folders = live_folders()
+        if not folders:
+            print("Нет доступных живых обоев", file=sys.stderr)
+            return 1
+        folder = folders[0]
+    return cmd_set(argparse.Namespace(name=folder.name))
+
+
+def cmd_pause(_args) -> int:
+    ok, outputs, matches = scan_noctalia()
+    if not matches:
+        print("Сейчас активны не живые обои", file=sys.stderr)
+        return 1
+    update_state(paused=True)
+    ensure_daemon()
+    print("Живые обои на паузе (статичный постер)")
+    return 0
+
+
+def cmd_resume(_args) -> int:
+    ok, outputs, matches = scan_noctalia()
+    if not matches:
+        print("Сейчас активны не живые обои", file=sys.stderr)
+        return 1
+    update_state(paused=False)
+    ensure_daemon()
+    print("Живые обои возобновлены")
+    return 0
+
+
+def cmd_daemon(_args) -> int:
+    if not MPVPAPER.is_file():
+        log(f"mpvpaper not found at {MPVPAPER}")
+        print(f"mpvpaper not found at {MPVPAPER}", file=sys.stderr)
+        return 1
+    return run_daemon()
+
+
+def cmd_heal(_args) -> int:
+    """Recreate missing poster symlinks for all live wallpapers."""
+    for folder in live_folders():
+        link = ensure_poster_link(folder)
+        print(f"{folder.name}: {link}")
+    return 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        prog="live-wall",
+        description="Живые видео-обои для MangoWM + Noctalia (mpvpaper)",
+    )
+    sub = parser.add_subparsers(dest="cmd")
+
+    p = sub.add_parser("list", help="список живых обоев")
+    p.set_defaults(func=cmd_list)
+
+    p = sub.add_parser("status", help="текущее состояние")
+    p.set_defaults(func=cmd_status)
+
+    p = sub.add_parser("set", help="включить живые обои (например: live-wall set last-winter)")
+    p.add_argument("name")
+    p.set_defaults(func=cmd_set)
+
+    p = sub.add_parser("toggle", help="вкл/выкл живые обои (пауза = статичный постер)")
+    p.set_defaults(func=cmd_toggle)
+
+    p = sub.add_parser("pause", help="остановить видео, оставив постер")
+    p.set_defaults(func=cmd_pause)
+
+    p = sub.add_parser("resume", help="возобновить видео")
+    p.set_defaults(func=cmd_resume)
+
+    p = sub.add_parser("heal", help="пересоздать ссылки-постеры в ~/Pictures/wallpapers")
+    p.set_defaults(func=cmd_heal)
+
+    p = sub.add_parser("daemon", help="фоновый демон синхронизации с Noctalia (для autostart)")
+    p.set_defaults(func=cmd_daemon)
+
+    args = parser.parse_args()
+    if not getattr(args, "func", None):
+        # Convenience: `live-wall <id>` == `live-wall set <id>`
+        if args.cmd and find_live(args.cmd):
+            return cmd_set(argparse.Namespace(name=args.cmd))
+        parser.print_help()
+        return 0
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
